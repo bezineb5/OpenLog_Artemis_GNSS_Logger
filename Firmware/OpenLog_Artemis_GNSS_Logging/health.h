@@ -54,8 +54,7 @@ extern uint32_t healthGnssPowerCycles;
 
 // Result code of the last atomic CFG-GNSS constellation write (Sensors.ino):
 // 0=not attempted, 1=poll failed, 2=malformed response, 3=missing blocks,
-// 4=over the 3-constellation limit, 5=write ACKed, 6=write NACKed/failed,
-// 7=atomic path failed, per-constellation fallback used
+// 4=over the 3-constellation limit, 5=write ACKed, 6=write NACKed/failed
 extern uint8_t healthGnssCfgResult;
 
 // Bitmask of constellations the module reported enabled after configuration

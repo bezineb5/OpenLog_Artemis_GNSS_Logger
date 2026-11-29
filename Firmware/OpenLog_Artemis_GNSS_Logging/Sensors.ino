@@ -1004,7 +1004,6 @@ void enableMessages(uint16_t maxWait)
 #define GNSS_CFG_OVER_LIMIT     4
 #define GNSS_CFG_ACKED          5
 #define GNSS_CFG_WRITE_FAILED   6
-#define GNSS_CFG_FALLBACK_USED  7
 
 //Write the whole constellation configuration with ONE atomic UBX-CFG-GNSS
 //(0x06 0x3E) message: poll the current config, flip only the enable bits of
@@ -1123,7 +1122,6 @@ boolean enableConstellations(uint16_t maxWait)
   {
     if (settings.printMajorDebugMessages == true)
       Serial.println(F("enableConstellations: falling back to per-constellation enables"));
-    cfgResult = GNSS_CFG_FALLBACK_USED;
     success = true;
     //SBAS counts toward the M8Q's 3-constellation limit - disable it first or
     //the per-constellation CFG-GNSS writes will be NACKed
@@ -1134,7 +1132,6 @@ boolean enableConstellations(uint16_t maxWait)
     success &= gpsSensor_ublox.enableGNSS(wantBDS, SFE_UBLOX_GNSS_ID_BEIDOU, maxWait);
     success &= gpsSensor_ublox.enableGNSS(wantQZSS, SFE_UBLOX_GNSS_ID_QZSS, maxWait);
   }
-  healthGnssCfgResult = cfgResult;
 
   //A lost ACK on a marginal I2C link can silently drop an enable (the module
   //then runs on its defaults, which have Galileo off). Verify each requested
@@ -1149,6 +1146,15 @@ boolean enableConstellations(uint16_t maxWait)
     success &= gpsSensor_ublox.enableGNSS(true, SFE_UBLOX_GNSS_ID_BEIDOU, maxWait);
   if (wantQZSS && !gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_QZSS, maxWait))
     success &= gpsSensor_ublox.enableGNSS(true, SFE_UBLOX_GNSS_ID_QZSS, maxWait);
+
+  //If the atomic write did not get through, run one final atomic pass after
+  //the fallback enables: enableGNSS only flips the enable bit, but the
+  //factory GAL block ships with sigCfgMask=0 - without a signal selected the
+  //module reports GAL enabled yet tracks nothing (no GAGSV/GAGSA). The atomic
+  //pass sets sigCfgMask=0x01 on any enabled block that has none.
+  if (cfgResult != GNSS_CFG_ACKED)
+    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait);
+  healthGnssCfgResult = cfgResult;
 
   //Ask the module which constellations are actually enabled and record the
   //bitmask so the outcome is visible in HEALTH.CSV without a serial connection.
