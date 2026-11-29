@@ -996,23 +996,33 @@ void enableMessages(uint16_t maxWait)
   gpsSensor_ublox.setNMEALoggingMask(nmeaMessages);
 }
 
+//Result codes recorded in healthGnssCfgResult (visible in HEALTH.CSV)
+#define GNSS_CFG_NOT_ATTEMPTED  0
+#define GNSS_CFG_POLL_FAILED    1
+#define GNSS_CFG_MALFORMED      2
+#define GNSS_CFG_MISSING_BLOCKS 3
+#define GNSS_CFG_OVER_LIMIT     4
+#define GNSS_CFG_ACKED          5
+#define GNSS_CFG_WRITE_FAILED   6
+#define GNSS_CFG_FALLBACK_USED  7
+
 //Write the whole constellation configuration with ONE atomic UBX-CFG-GNSS
 //(0x06 0x3E) message: poll the current config, flip only the enable bits of
 //the five toggleable constellations, then write the full config back in a
 //single transaction (one I2C write, one ACK) instead of five separate
 //read-modify-write cycles - each of which could silently lose its ACK.
-boolean writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wantBDS, bool wantQZSS, uint16_t maxWait)
+uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wantBDS, bool wantQZSS, uint16_t maxWait)
 {
   customCfg.cls = 0x06; //UBX-CFG
   customCfg.id  = 0x3E; //UBX-CFG-GNSS
   customCfg.len = 0;    //len = 0 polls the current config into customPayload
   customCfg.startingSpot = 0;
   if (gpsSensor_ublox.sendCommand(&customCfg, maxWait) != SFE_UBLOX_STATUS_DATA_RECEIVED)
-    return (false); //Could not read the current config
+    return (GNSS_CFG_POLL_FAILED); //Could not read the current config
 
   uint8_t numBlocks = customPayload[2];
   if (customCfg.len < (uint16_t)(4 + (numBlocks * 8)))
-    return (false); //Malformed response
+    return (GNSS_CFG_MALFORMED);
 
   bool seenGPS = false, seenGAL = false, seenGLO = false, seenBDS = false, seenQZSS = false;
   for (uint8_t i = 0; i < numBlocks; i++)
@@ -1029,12 +1039,19 @@ boolean writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
       default: continue; //Leave SBAS and any other blocks untouched
     }
     if (enable)
+    {
       block[4] |= 0x01;  //flags bit 0 = enable
+      //The factory GAL block ships with sigCfgMask = 0 (flags bits 16-23) -
+      //enabling it without a signal selected leaves the module with nothing
+      //to track and no GSV output. Select the single signal the M8Q supports
+      //for that constellation (0x01 = L1CA / L1OF / E1 / B1I).
+      if (block[6] == 0) block[6] = 0x01;
+    }
     else
       block[4] &= 0xFE;
   }
   if (!seenGPS || !seenGAL || !seenGLO || !seenBDS || !seenQZSS)
-    return (false); //The module did not report all five constellation blocks
+    return (GNSS_CFG_MISSING_BLOCKS);
 
   //The M8Q counts EVERY enabled CFG-GNSS block - including SBAS, which the
   //factory config has enabled - toward its limit of 3 concurrent
@@ -1060,12 +1077,14 @@ boolean writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
       Serial.println(F("writeGnssConfigAtomic: SBAS disabled to stay within the M8Q 3-constellation limit"));
   }
   if (enabledCount > 3)
-    return (false); //Still over the limit - do not send a config the module will NACK
+    return (GNSS_CFG_OVER_LIMIT); //Still over the limit - do not send a config the module will NACK
 
   customCfg.len = 4 + (numBlocks * 8); //Write the modified config back in one message
   customCfg.startingSpot = 0;
   //A CFG write is ACKed, so sendCommand returns SFE_UBLOX_STATUS_SUCCESS on ACK-ACK
-  return (gpsSensor_ublox.sendCommand(&customCfg, maxWait) == SFE_UBLOX_STATUS_SUCCESS);
+  if (gpsSensor_ublox.sendCommand(&customCfg, maxWait) == SFE_UBLOX_STATUS_SUCCESS)
+    return (GNSS_CFG_ACKED);
+  return (GNSS_CFG_WRITE_FAILED);
 }
 
 boolean enableConstellations(uint16_t maxWait)
@@ -1092,17 +1111,19 @@ boolean enableConstellations(uint16_t maxWait)
 
   //Apply the whole config in one atomic CFG-GNSS write. Retry once, then fall
   //back to per-constellation read-modify-write enables.
-  success = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait);
-  if (success == false)
+  uint8_t cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait);
+  if (cfgResult != GNSS_CFG_ACKED)
   {
     if (settings.printMajorDebugMessages == true)
-      Serial.println(F("enableConstellations: atomic CFG-GNSS write failed, retrying once"));
-    success = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait);
+      Serial.printf("enableConstellations: atomic CFG-GNSS write failed (code %d), retrying once\r\n", cfgResult);
+    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait);
   }
+  success = (cfgResult == GNSS_CFG_ACKED);
   if (success == false)
   {
     if (settings.printMajorDebugMessages == true)
       Serial.println(F("enableConstellations: falling back to per-constellation enables"));
+    cfgResult = GNSS_CFG_FALLBACK_USED;
     success = true;
     //SBAS counts toward the M8Q's 3-constellation limit - disable it first or
     //the per-constellation CFG-GNSS writes will be NACKed
@@ -1113,6 +1134,7 @@ boolean enableConstellations(uint16_t maxWait)
     success &= gpsSensor_ublox.enableGNSS(wantBDS, SFE_UBLOX_GNSS_ID_BEIDOU, maxWait);
     success &= gpsSensor_ublox.enableGNSS(wantQZSS, SFE_UBLOX_GNSS_ID_QZSS, maxWait);
   }
+  healthGnssCfgResult = cfgResult;
 
   //A lost ACK on a marginal I2C link can silently drop an enable (the module
   //then runs on its defaults, which have Galileo off). Verify each requested
@@ -1128,15 +1150,21 @@ boolean enableConstellations(uint16_t maxWait)
   if (wantQZSS && !gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_QZSS, maxWait))
     success &= gpsSensor_ublox.enableGNSS(true, SFE_UBLOX_GNSS_ID_QZSS, maxWait);
 
+  //Ask the module which constellations are actually enabled and record the
+  //bitmask so the outcome is visible in HEALTH.CSV without a serial connection.
+  bool enGPS  = gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_GPS, maxWait);
+  bool enSBAS = gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_SBAS, maxWait);
+  bool enGLO  = gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_GLONASS, maxWait);
+  bool enBDS  = gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_BEIDOU, maxWait);
+  bool enQZSS = gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_QZSS, maxWait);
+  bool enGAL  = gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_GALILEO, maxWait);
+  healthGnssEnabledMask = (enGPS ? 0x01 : 0) | (enSBAS ? 0x02 : 0) | (enGLO ? 0x04 : 0)
+                        | (enBDS ? 0x08 : 0) | (enQZSS ? 0x20 : 0) | (enGAL ? 0x40 : 0);
+
   if (settings.printMinorDebugMessages)
   {
-    Serial.printf("enableConstellations: GPS=%d GLO=%d GAL=%d BDS=%d QZSS=%d SBAS=%d\r\n",
-      gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_GPS, maxWait),
-      gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_GLONASS, maxWait),
-      gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_GALILEO, maxWait),
-      gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_BEIDOU, maxWait),
-      gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_QZSS, maxWait),
-      gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_SBAS, maxWait));
+    Serial.printf("enableConstellations: GPS=%d GLO=%d GAL=%d BDS=%d QZSS=%d SBAS=%d (mask 0x%02X)\r\n",
+      enGPS, enGLO, enGAL, enBDS, enQZSS, enSBAS, healthGnssEnabledMask);
     if (success)
     {
       Serial.println(F("enableConstellations: successful"));

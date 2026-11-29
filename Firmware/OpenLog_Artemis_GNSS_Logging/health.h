@@ -52,6 +52,16 @@ extern uint32_t healthNmeaBadChecksums;
 // Cumulative count of GNSS hard power cycles (Sensors.ino hardResetGNSS)
 extern uint32_t healthGnssPowerCycles;
 
+// Result code of the last atomic CFG-GNSS constellation write (Sensors.ino):
+// 0=not attempted, 1=poll failed, 2=malformed response, 3=missing blocks,
+// 4=over the 3-constellation limit, 5=write ACKed, 6=write NACKed/failed,
+// 7=atomic path failed, per-constellation fallback used
+extern uint8_t healthGnssCfgResult;
+
+// Bitmask of constellations the module reported enabled after configuration
+// (bit per gnssId: GPS=0, SBAS=1, GLO=2, BDS=3, QZSS=5, GAL=6)
+extern uint8_t healthGnssEnabledMask;
+
 void healthPhase(uint32_t phase);
 void healthArmEarlyWatchdog(void);
 void healthOnBoot(void);

@@ -80,6 +80,8 @@ static int healthNVMOffset(void)
 
 uint32_t healthNmeaBadChecksums = 0; //Incremented by processNMEA in callbacks.ino
 uint32_t healthGnssPowerCycles = 0; //Incremented by hardResetGNSS in Sensors.ino
+uint8_t healthGnssCfgResult = 0;    //Set by enableConstellations in Sensors.ino
+uint8_t healthGnssEnabledMask = 0;  //Set by enableConstellations in Sensors.ino
 
 static uint32_t healthLoops = 0;
 static uint32_t healthLastTelemetryMs = 0;
@@ -406,7 +408,10 @@ void healthMarkSessionClean(void)
 
 static const char healthBootHeader[] =
   "#boot,rtc_utc,vin_v,reset_raw,reset_flags,prev_log,prev_clean,prev_phase,"
-  "bc_valid,bc_phase,bc_beats,bc_age_ms,bc_max_write_us,bc_buffer_hw,bc_feeds,fw";
+  "bc_valid,bc_phase,bc_beats,bc_age_ms,bc_max_write_us,bc_buffer_hw,bc_feeds,fw,build";
+
+//Compile timestamp so BOOT.CSV shows exactly which CI binary is running
+#define HEALTH_BUILD_TAG __DATE__ " " __TIME__
 
 void healthOnBoot(void)
 {
@@ -430,9 +435,9 @@ void healthOnBoot(void)
   char vinStr[12];
   olaftoa(readVIN(), vinStr, 2, sizeof(vinStr));
 
-  char line[320];
+  char line[352];
   snprintf(line, sizeof(line),
-           "%lu,%s,%s,0x%08lX,%s,%s,%d,%s,%d,%s,%lu,%lu,%lu,%lu,%lu,%d.%d",
+           "%lu,%s,%s,0x%08lX,%s,%s,%d,%s,%d,%s,%lu,%lu,%lu,%lu,%lu,%d.%d,\"%s\"",
            (unsigned long)bootNumber,
            rtc,
            vinStr,
@@ -449,7 +454,8 @@ void healthOnBoot(void)
            (unsigned long)prevBufHw,
            (unsigned long)prevFeeds,
            FIRMWARE_VERSION_MAJOR,
-           FIRMWARE_VERSION_MINOR);
+           FIRMWARE_VERSION_MINOR,
+           HEALTH_BUILD_TAG);
 
   healthAppendLine(HEALTH_BOOT_FILE, healthBootHeader, line);
 
@@ -473,7 +479,8 @@ void healthOnBoot(void)
 
 static const char healthTelemetryHeader[] =
   "#uptime_ms,rtc_utc,log_file,gps_buf_now,gps_buf_max,free_ram,"
-  "sd_writes,sd_syncs,sd_max_stall_us,loops,wdt_feeds,reset_raw,nmea_bad_cksum_total,gnss_pwr_cycles_total";
+  "sd_writes,sd_syncs,sd_max_stall_us,loops,wdt_feeds,reset_raw,nmea_bad_cksum_total,gnss_pwr_cycles_total,"
+  "gnss_cfg_result,gnss_enabled_mask";
 
 static void healthWriteTelemetry(void)
 {
@@ -484,9 +491,9 @@ static void healthWriteTelemetry(void)
   char rtc[32];
   healthRtcTimestamp(rtc, sizeof(rtc));
 
-  char line[256];
+  char line[288];
   snprintf(line, sizeof(line),
-           "%lu,%s,%s,%u,%u,%lu,%lu,%lu,%lu,%lu,%lu,0x%08lX,%lu,%lu",
+           "%lu,%s,%s,%u,%u,%lu,%lu,%lu,%lu,%lu,%lu,0x%08lX,%lu,%lu,%u,%u",
            (unsigned long)millis(),
            rtc,
            (gnssDataFileName[0] == 0) ? "-" : gnssDataFileName,
@@ -500,7 +507,9 @@ static void healthWriteTelemetry(void)
            (unsigned long)healthBreadcrumb.feeds,
            (unsigned long)healthResetStatus(),
            (unsigned long)healthNmeaBadChecksums,
-           (unsigned long)healthGnssPowerCycles);
+           (unsigned long)healthGnssPowerCycles,
+           (unsigned)healthGnssCfgResult,
+           (unsigned)healthGnssEnabledMask);
 
   healthAppendLine(HEALTH_TELEMETRY_FILE, healthTelemetryHeader, line);
 
