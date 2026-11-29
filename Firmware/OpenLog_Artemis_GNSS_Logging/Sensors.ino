@@ -1010,8 +1010,9 @@ void enableMessages(uint16_t maxWait)
 //the five toggleable constellations, then write the full config back in a
 //single transaction (one I2C write, one ACK) instead of five separate
 //read-modify-write cycles - each of which could silently lose its ACK.
-uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wantBDS, bool wantQZSS, uint16_t maxWait)
+uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wantBDS, bool wantQZSS, uint16_t maxWait, bool &changed)
 {
+  changed = false;
   customCfg.cls = 0x06; //UBX-CFG
   customCfg.id  = 0x3E; //UBX-CFG-GNSS
   customCfg.len = 0;    //len = 0 polls the current config into customPayload
@@ -1037,6 +1038,7 @@ uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
       case SFE_UBLOX_GNSS_ID_QZSS:    enable = wantQZSS; seenQZSS = true; break;
       default: continue; //Leave SBAS and any other blocks untouched
     }
+    uint8_t origFlags = block[4], origMax = block[2], origSig = block[6];
     if (enable)
     {
       block[4] |= 0x01;  //flags bit 0 = enable
@@ -1045,9 +1047,14 @@ uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
       //to track and no GSV output. Select the single signal the M8Q supports
       //for that constellation (0x01 = L1CA / L1OF / E1 / B1I).
       if (block[6] == 0) block[6] = 0x01;
+      //M8 Interface Description: maxTrkCh must be >= 4 for every enabled
+      //major GNSS, otherwise the module NACKs the whole CFG-GNSS write.
+      if (block[2] < 4) block[2] = 8;
     }
     else
       block[4] &= 0xFE;
+    if (block[4] != origFlags || block[2] != origMax || block[6] != origSig)
+      changed = true;
   }
   if (!seenGPS || !seenGAL || !seenGLO || !seenBDS || !seenQZSS)
     return (GNSS_CFG_MISSING_BLOCKS);
@@ -1072,6 +1079,7 @@ uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
   {
     customPayload[4 + (sbasBlock * 8) + 4] &= 0xFE; //Clear SBAS enable bit
     enabledCount--;
+    changed = true;
     if (settings.printMajorDebugMessages == true)
       Serial.println(F("writeGnssConfigAtomic: SBAS disabled to stay within the M8Q 3-constellation limit"));
   }
@@ -1110,12 +1118,13 @@ boolean enableConstellations(uint16_t maxWait)
 
   //Apply the whole config in one atomic CFG-GNSS write. Retry once, then fall
   //back to per-constellation read-modify-write enables.
-  uint8_t cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait);
+  bool cfgChanged = false;
+  uint8_t cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait, cfgChanged);
   if (cfgResult != GNSS_CFG_ACKED)
   {
     if (settings.printMajorDebugMessages == true)
       Serial.printf("enableConstellations: atomic CFG-GNSS write failed (code %d), retrying once\r\n", cfgResult);
-    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait);
+    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait, cfgChanged);
   }
   success = (cfgResult == GNSS_CFG_ACKED);
   if (success == false)
@@ -1153,7 +1162,7 @@ boolean enableConstellations(uint16_t maxWait)
   //module reports GAL enabled yet tracks nothing (no GAGSV/GAGSA). The atomic
   //pass sets sigCfgMask=0x01 on any enabled block that has none.
   if (cfgResult != GNSS_CFG_ACKED)
-    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait);
+    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait, cfgChanged);
   healthGnssCfgResult = cfgResult;
 
   //Ask the module which constellations are actually enabled and record the
@@ -1179,6 +1188,26 @@ boolean enableConstellations(uint16_t maxWait)
     {
       Serial.println(F("enableConstellations: failed!"));
     }
+  }
+
+  //M8 Interface Description: if Galileo is enabled, UBX-CFG-GNSS must be
+  //followed by UBX-CFG-CFG (save to BBR/flash) and then UBX-CFG-RST with a
+  //hardware reset, or Galileo will not start tracking. Only needed when the
+  //config actually changed (it is persisted to flash, so this happens once).
+  if (cfgResult == GNSS_CFG_ACKED && cfgChanged && wantGAL)
+  {
+    gpsSensor_ublox.saveConfiguration(); //UBX-CFG-CFG: save all sections incl. GNSS
+    delay(100);
+    customCfg.cls = 0x06; //UBX-CFG
+    customCfg.id  = 0x04; //UBX-CFG-RST
+    customCfg.len = 2;
+    customPayload[0] = 0x00; //resetMode 0x00 = hardware reset, immediate
+    customPayload[1] = 0x00; //reserved
+    customCfg.startingSpot = 0;
+    gpsSensor_ublox.sendCommand(&customCfg, 0); //CFG-RST is not ACKed; maxWait 0 = don't wait
+    delay(3000); //let the module reboot and reload the saved config
+    if (settings.printMajorDebugMessages == true)
+      Serial.println(F("enableConstellations: GAL config changed - saved and hardware-reset the GNSS"));
   }
   return (success);
 }
