@@ -68,6 +68,9 @@ extern uint8_t healthGnssMaskPostReset;
 // Append the raw UBX-CFG-GNSS payload (hex) to GNSSCFG.TXT
 void healthRecordGnssCfg(const uint8_t *payload, uint16_t len);
 
+// Generic hex-dump appender used for GNSSCFG.TXT / GNSSMON.TXT
+void healthRecordHex(const char *fileName, const char *header, const uint8_t *payload, uint16_t len);
+
 void healthPhase(uint32_t phase);
 void healthArmEarlyWatchdog(void);
 void healthOnBoot(void);

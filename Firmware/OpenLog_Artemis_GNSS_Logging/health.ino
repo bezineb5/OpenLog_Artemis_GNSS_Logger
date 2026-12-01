@@ -403,9 +403,10 @@ void healthMarkSessionClean(void)
   healthSaveNVM();
 }
 
-// Append the raw UBX-CFG-GNSS payload (hex) to GNSSCFG.TXT - ground truth for
-// which constellation blocks the module reports and their exact flag bytes.
-void healthRecordGnssCfg(const uint8_t *payload, uint16_t len)
+// Append a raw UBX payload (hex) to a telemetry file - ground truth for what
+// the module reports. len is passed explicitly: do NOT rely on the packet
+// struct's len field after a poll in lib 2.2.x.
+void healthRecordHex(const char *fileName, const char *header, const uint8_t *payload, uint16_t len)
 {
   char line[280];
   char *p = line;
@@ -413,7 +414,13 @@ void healthRecordGnssCfg(const uint8_t *payload, uint16_t len)
   if (len > 128) len = 128;
   for (uint16_t i = 0; i < len; i++)
     p += sprintf(p, "%02X", payload[i]);
-  healthAppendLine("GNSSCFG.TXT", "#uptime_ms,cfg_gnss_payload_hex", line);
+  healthAppendLine(fileName, header, line);
+}
+
+// Append the raw UBX-CFG-GNSS payload (hex) to GNSSCFG.TXT
+void healthRecordGnssCfg(const uint8_t *payload, uint16_t len)
+{
+  healthRecordHex("GNSSCFG.TXT", "#uptime_ms,cfg_gnss_payload_hex", payload, len);
 }
 
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-

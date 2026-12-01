@@ -1017,8 +1017,8 @@ uint8_t readMaxConcurrentGnss(uint16_t maxWait)
   customCfg.startingSpot = 0;
   if (gpsSensor_ublox.sendCommand(&customCfg, maxWait) != SFE_UBLOX_STATUS_DATA_RECEIVED)
     return (0);
-  if (customCfg.len < 5)
-    return (0);
+  customCfg.len = 8; //MON-GNSS payload is a fixed 8 bytes
+  healthRecordHex("GNSSMON.TXT", "#uptime_ms,mon_gnss_payload_hex (ver,supported,default,enabled,simultaneous,res,res,res)", customPayload, 8);
   return (customPayload[4]); //version[0] supported[1] default[2] enabled[3] simultaneous[4]
 }
 
@@ -1037,6 +1037,8 @@ uint8_t pollGnssEnabledMask(uint16_t maxWait)
     return (0);
   uint8_t mask = 0;
   uint8_t numBlocks = customPayload[3];
+  //Do not trust customCfg.len after a poll in lib 2.2.x - recompute from numBlocks
+  customCfg.len = (uint16_t)(4 + (numBlocks * 8));
   for (uint8_t i = 0; i < numBlocks; i++)
   {
     uint8_t *block = &customPayload[4 + (i * 8)];
@@ -1062,8 +1064,10 @@ uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
     return (GNSS_CFG_POLL_FAILED); //Could not read the current config
 
   uint8_t numBlocks = customPayload[3]; //Header: msgVer, numTrkChHw, numTrkChUse, numConfigBlocks - blocks start at offset 4
-  if (customCfg.len < (uint16_t)(4 + (numBlocks * 8)))
+  //Do not trust customCfg.len after a poll in lib 2.2.x - validate numBlocks instead
+  if (numBlocks == 0 || numBlocks > ((MAX_PAYLOAD_SIZE - 4) / 8))
     return (GNSS_CFG_MALFORMED);
+  customCfg.len = (uint16_t)(4 + (numBlocks * 8));
 
   bool seenGPS = false, seenGAL = false, seenGLO = false, seenBDS = false, seenQZSS = false;
   for (uint8_t i = 0; i < numBlocks; i++)
