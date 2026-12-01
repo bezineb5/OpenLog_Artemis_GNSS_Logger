@@ -1017,9 +1017,11 @@ uint8_t readMaxConcurrentGnss(uint16_t maxWait)
   customCfg.startingSpot = 0;
   if (gpsSensor_ublox.sendCommand(&customCfg, maxWait) != SFE_UBLOX_STATUS_DATA_RECEIVED)
     return (0);
-  customCfg.len = 8; //MON-GNSS payload is a fixed 8 bytes
-  healthRecordHex("GNSSMON.TXT", "#uptime_ms,mon_gnss_payload_hex (ver,supported,default,enabled,simultaneous,res,res,res)", customPayload, 8);
-  return (customPayload[4]); //version[0] supported[1] default[2] enabled[3] simultaneous[4]
+  //MON-GNSS payload is a fixed 8 bytes: version, supported, default, enabled, simultaneous, res, res, res
+  healthMonSupported = customPayload[1];
+  healthMonEnabled = customPayload[3];
+  healthGnssSimultaneous = customPayload[4];
+  return (customPayload[4]); //simultaneous = max concurrent GNSS
 }
 
 //Poll UBX-CFG-GNSS once and return the enable-bit mask (bit per u-blox gnssId:
@@ -1044,6 +1046,8 @@ uint8_t pollGnssEnabledMask(uint16_t maxWait)
     uint8_t *block = &customPayload[4 + (i * 8)];
     if ((block[4] & 0x01) && block[0] < 8)
       mask |= (uint8_t)(1 << block[0]);
+    if (block[0] == SFE_UBLOX_GNSS_ID_GALILEO) //Record the Galileo block's flags word
+      healthGalFlags = (uint32_t)block[4] | ((uint32_t)block[5] << 8) | ((uint32_t)block[6] << 16) | ((uint32_t)block[7] << 24);
   }
   return (mask);
 }
@@ -1211,7 +1215,6 @@ boolean enableConstellations(uint16_t maxWait)
                      | (wantBDS ? (1 << SFE_UBLOX_GNSS_ID_BEIDOU) : 0)
                      | (wantQZSS ? (1 << SFE_UBLOX_GNSS_ID_QZSS) : 0);
   healthGnssEnabledMask = pollGnssEnabledMask(maxWait);
-  healthRecordGnssCfg(customPayload, customCfg.len);
   if ((healthGnssEnabledMask & wantedMask) != wantedMask)
   {
     if (settings.printMajorDebugMessages == true)
@@ -1219,7 +1222,6 @@ boolean enableConstellations(uint16_t maxWait)
                     healthGnssEnabledMask, wantedMask);
     cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxConcurrent, maxWait, cfgChanged);
     healthGnssEnabledMask = pollGnssEnabledMask(maxWait);
-    healthRecordGnssCfg(customPayload, customCfg.len);
   }
   healthGnssCfgResult = cfgResult;
   success = ((healthGnssEnabledMask & wantedMask) == wantedMask);
@@ -1262,13 +1264,16 @@ boolean enableConstellations(uint16_t maxWait)
     gpsSensor_ublox.sendCommand(&customCfg, 0); //CFG-RST is not ACKed; maxWait 0 = don't wait
     delay(3000); //let the module reboot and reload the saved config
     healthGnssMaskPostReset = pollGnssEnabledMask(maxWait); //ground truth after the reboot
-    healthRecordGnssCfg(customPayload, customCfg.len);
+    healthGalFlagsPostReset = healthGalFlags; //pollGnssEnabledMask updated it
     if (settings.printMajorDebugMessages == true)
       Serial.printf("enableConstellations: GAL config changed - saved, hardware-reset GNSS, post-reset mask 0x%02X\r\n",
                     healthGnssMaskPostReset);
   }
   else
+  {
     healthGnssMaskPostReset = 0xFF; //no reset performed
+    healthGalFlagsPostReset = healthGalFlags;
+  }
   return (success);
 }
 

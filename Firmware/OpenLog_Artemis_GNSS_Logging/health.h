@@ -65,11 +65,17 @@ extern uint8_t healthGnssEnabledMask;
 // Same mask re-polled after the post-GAL-change hardware reset (0xFF = no reset)
 extern uint8_t healthGnssMaskPostReset;
 
-// Append the raw UBX-CFG-GNSS payload (hex) to GNSSCFG.TXT
-void healthRecordGnssCfg(const uint8_t *payload, uint16_t len);
+// UBX-MON-GNSS fields (Sensors.ino readMaxConcurrentGnss): supported and
+// enabled bitmasks (bit per gnssId: GPS=0, SBAS=1, GAL=2, BDS=3, QZSS=5, GLO=6)
+// and the max concurrent GNSS ('simultaneous')
+extern uint8_t healthMonSupported;
+extern uint8_t healthMonEnabled;
+extern uint8_t healthGnssSimultaneous;
 
-// Generic hex-dump appender used for GNSSCFG.TXT / GNSSMON.TXT
-void healthRecordHex(const char *fileName, const char *header, const uint8_t *payload, uint16_t len);
+// CFG-GNSS flags word of the Galileo block (gnssId=2), latest poll; and the
+// same after the post-GAL-change hardware reset
+extern uint32_t healthGalFlags;
+extern uint32_t healthGalFlagsPostReset;
 
 void healthPhase(uint32_t phase);
 void healthArmEarlyWatchdog(void);

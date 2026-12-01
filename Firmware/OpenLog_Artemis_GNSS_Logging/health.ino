@@ -83,6 +83,11 @@ uint32_t healthGnssPowerCycles = 0; //Incremented by hardResetGNSS in Sensors.in
 uint8_t healthGnssCfgResult = 0;    //Set by enableConstellations in Sensors.ino
 uint8_t healthGnssEnabledMask = 0;  //Set by enableConstellations in Sensors.ino
 uint8_t healthGnssMaskPostReset = 0xFF; //Set by enableConstellations after a GAL-change reset
+uint8_t healthMonSupported = 0;     //UBX-MON-GNSS supported bitmask
+uint8_t healthMonEnabled = 0;       //UBX-MON-GNSS enabled bitmask
+uint8_t healthGnssSimultaneous = 0; //UBX-MON-GNSS max concurrent GNSS
+uint32_t healthGalFlags = 0;        //CFG-GNSS flags word of the Galileo block
+uint32_t healthGalFlagsPostReset = 0;
 
 static uint32_t healthLoops = 0;
 static uint32_t healthLastTelemetryMs = 0;
@@ -403,26 +408,6 @@ void healthMarkSessionClean(void)
   healthSaveNVM();
 }
 
-// Append a raw UBX payload (hex) to a telemetry file - ground truth for what
-// the module reports. len is passed explicitly: do NOT rely on the packet
-// struct's len field after a poll in lib 2.2.x.
-void healthRecordHex(const char *fileName, const char *header, const uint8_t *payload, uint16_t len)
-{
-  char line[280];
-  char *p = line;
-  p += sprintf(p, "%lu,", (unsigned long)millis());
-  if (len > 128) len = 128;
-  for (uint16_t i = 0; i < len; i++)
-    p += sprintf(p, "%02X", payload[i]);
-  healthAppendLine(fileName, header, line);
-}
-
-// Append the raw UBX-CFG-GNSS payload (hex) to GNSSCFG.TXT
-void healthRecordGnssCfg(const uint8_t *payload, uint16_t len)
-{
-  healthRecordHex("GNSSCFG.TXT", "#uptime_ms,cfg_gnss_payload_hex", payload, len);
-}
-
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 // BOOT.CSV
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
@@ -501,7 +486,7 @@ void healthOnBoot(void)
 static const char healthTelemetryHeader[] =
   "#uptime_ms,rtc_utc,log_file,gps_buf_now,gps_buf_max,free_ram,"
   "sd_writes,sd_syncs,sd_max_stall_us,loops,wdt_feeds,reset_raw,nmea_bad_cksum_total,gnss_pwr_cycles_total,"
-  "gnss_cfg_result,gnss_enabled_mask,gnss_mask_postreset";
+  "gnss_cfg_result,gnss_enabled_mask,gnss_mask_postreset,mon_supported,mon_enabled,mon_simultaneous,gal_flags,gal_flags_postreset";
 
 static void healthWriteTelemetry(void)
 {
@@ -512,9 +497,9 @@ static void healthWriteTelemetry(void)
   char rtc[32];
   healthRtcTimestamp(rtc, sizeof(rtc));
 
-  char line[304];
+  char line[400];
   snprintf(line, sizeof(line),
-           "%lu,%s,%s,%u,%u,%lu,%lu,%lu,%lu,%lu,%lu,0x%08lX,%lu,%lu,%u,%u,%u",
+           "%lu,%s,%s,%u,%u,%lu,%lu,%lu,%lu,%lu,%lu,0x%08lX,%lu,%lu,%u,%u,%u,%u,%u,%u,0x%08lX,0x%08lX",
            (unsigned long)millis(),
            rtc,
            (gnssDataFileName[0] == 0) ? "-" : gnssDataFileName,
@@ -531,7 +516,12 @@ static void healthWriteTelemetry(void)
            (unsigned long)healthGnssPowerCycles,
            (unsigned)healthGnssCfgResult,
            (unsigned)healthGnssEnabledMask,
-           (unsigned)healthGnssMaskPostReset);
+           (unsigned)healthGnssMaskPostReset,
+           (unsigned)healthMonSupported,
+           (unsigned)healthMonEnabled,
+           (unsigned)healthGnssSimultaneous,
+           (unsigned long)healthGalFlags,
+           (unsigned long)healthGalFlagsPostReset);
 
   healthAppendLine(HEALTH_TELEMETRY_FILE, healthTelemetryHeader, line);
 
