@@ -62,6 +62,12 @@ extern uint8_t healthGnssCfgResult;
 //  GPS+GAL+GLO = 0x45)
 extern uint8_t healthGnssEnabledMask;
 
+// Same mask re-polled after the post-GAL-change hardware reset (0xFF = no reset)
+extern uint8_t healthGnssMaskPostReset;
+
+// Append the raw UBX-CFG-GNSS payload (hex) to GNSSCFG.TXT
+void healthRecordGnssCfg(const uint8_t *payload, uint16_t len);
+
 void healthPhase(uint32_t phase);
 void healthArmEarlyWatchdog(void);
 void healthOnBoot(void);

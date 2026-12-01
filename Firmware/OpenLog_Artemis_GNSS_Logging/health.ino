@@ -82,6 +82,7 @@ uint32_t healthNmeaBadChecksums = 0; //Incremented by processNMEA in callbacks.i
 uint32_t healthGnssPowerCycles = 0; //Incremented by hardResetGNSS in Sensors.ino
 uint8_t healthGnssCfgResult = 0;    //Set by enableConstellations in Sensors.ino
 uint8_t healthGnssEnabledMask = 0;  //Set by enableConstellations in Sensors.ino
+uint8_t healthGnssMaskPostReset = 0xFF; //Set by enableConstellations after a GAL-change reset
 
 static uint32_t healthLoops = 0;
 static uint32_t healthLastTelemetryMs = 0;
@@ -402,6 +403,19 @@ void healthMarkSessionClean(void)
   healthSaveNVM();
 }
 
+// Append the raw UBX-CFG-GNSS payload (hex) to GNSSCFG.TXT - ground truth for
+// which constellation blocks the module reports and their exact flag bytes.
+void healthRecordGnssCfg(const uint8_t *payload, uint16_t len)
+{
+  char line[280];
+  char *p = line;
+  p += sprintf(p, "%lu,", (unsigned long)millis());
+  if (len > 128) len = 128;
+  for (uint16_t i = 0; i < len; i++)
+    p += sprintf(p, "%02X", payload[i]);
+  healthAppendLine("GNSSCFG.TXT", "#uptime_ms,cfg_gnss_payload_hex", line);
+}
+
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
 // BOOT.CSV
 //-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-
@@ -480,7 +494,7 @@ void healthOnBoot(void)
 static const char healthTelemetryHeader[] =
   "#uptime_ms,rtc_utc,log_file,gps_buf_now,gps_buf_max,free_ram,"
   "sd_writes,sd_syncs,sd_max_stall_us,loops,wdt_feeds,reset_raw,nmea_bad_cksum_total,gnss_pwr_cycles_total,"
-  "gnss_cfg_result,gnss_enabled_mask";
+  "gnss_cfg_result,gnss_enabled_mask,gnss_mask_postreset";
 
 static void healthWriteTelemetry(void)
 {
@@ -491,9 +505,9 @@ static void healthWriteTelemetry(void)
   char rtc[32];
   healthRtcTimestamp(rtc, sizeof(rtc));
 
-  char line[288];
+  char line[304];
   snprintf(line, sizeof(line),
-           "%lu,%s,%s,%u,%u,%lu,%lu,%lu,%lu,%lu,%lu,0x%08lX,%lu,%lu,%u,%u",
+           "%lu,%s,%s,%u,%u,%lu,%lu,%lu,%lu,%lu,%lu,0x%08lX,%lu,%lu,%u,%u,%u",
            (unsigned long)millis(),
            rtc,
            (gnssDataFileName[0] == 0) ? "-" : gnssDataFileName,
@@ -509,7 +523,8 @@ static void healthWriteTelemetry(void)
            (unsigned long)healthNmeaBadChecksums,
            (unsigned long)healthGnssPowerCycles,
            (unsigned)healthGnssCfgResult,
-           (unsigned)healthGnssEnabledMask);
+           (unsigned)healthGnssEnabledMask,
+           (unsigned)healthGnssMaskPostReset);
 
   healthAppendLine(HEALTH_TELEMETRY_FILE, healthTelemetryHeader, line);
 
