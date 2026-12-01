@@ -1249,9 +1249,12 @@ boolean enableConstellations(uint16_t maxWait)
 
   //M8 Interface Description: if Galileo is enabled, UBX-CFG-GNSS must be
   //followed by UBX-CFG-CFG (save to BBR/flash) and then UBX-CFG-RST with a
-  //hardware reset, or Galileo will not start tracking. Only needed when the
-  //config actually changed (it is persisted to flash, so this happens once).
-  if (cfgResult == GNSS_CFG_ACKED && cfgChanged && wantGAL)
+  //hardware reset - otherwise Galileo never starts tracking even though the
+  //enable bit reads back as set (observed in the field: mask 0x45, ACK ok,
+  //but no GAGSV). Do this on EVERY boot when GAL is enabled: the config is
+  //persisted to flash, so after the reset the module comes up with GAL active.
+  //Do NOT gate on cfgChanged - an earlier run may already have set the bit.
+  if (wantGAL && (healthGnssEnabledMask & (1 << SFE_UBLOX_GNSS_ID_GALILEO)))
   {
     gpsSensor_ublox.saveConfiguration(); //UBX-CFG-CFG: save all sections incl. GNSS
     delay(100);
