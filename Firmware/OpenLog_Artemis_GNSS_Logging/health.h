@@ -58,7 +58,8 @@ extern uint32_t healthGnssPowerCycles;
 extern uint8_t healthGnssCfgResult;
 
 // Bitmask of constellations the module reported enabled after configuration
-// (bit per gnssId: GPS=0, SBAS=1, GLO=2, BDS=3, QZSS=5, GAL=6)
+// (bit per u-blox gnssId: GPS=0, SBAS=1, GAL=2, BDS=3, QZSS=5, GLO=6;
+//  GPS+GAL+GLO = 0x45)
 extern uint8_t healthGnssEnabledMask;
 
 void healthPhase(uint32_t phase);

@@ -1020,7 +1020,7 @@ uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
   if (gpsSensor_ublox.sendCommand(&customCfg, maxWait) != SFE_UBLOX_STATUS_DATA_RECEIVED)
     return (GNSS_CFG_POLL_FAILED); //Could not read the current config
 
-  uint8_t numBlocks = customPayload[2];
+  uint8_t numBlocks = customPayload[3]; //Header: msgVer, numTrkChHw, numTrkChUse, numConfigBlocks - blocks start at offset 4
   if (customCfg.len < (uint16_t)(4 + (numBlocks * 8)))
     return (GNSS_CFG_MALFORMED);
 
@@ -1088,8 +1088,10 @@ uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
 
   customCfg.len = 4 + (numBlocks * 8); //Write the modified config back in one message
   customCfg.startingSpot = 0;
-  //A CFG write is ACKed, so sendCommand returns SFE_UBLOX_STATUS_SUCCESS on ACK-ACK
-  if (gpsSensor_ublox.sendCommand(&customCfg, maxWait) == SFE_UBLOX_STATUS_SUCCESS)
+  //In lib 2.2.x a CFG write that is ACKed returns SFE_UBLOX_STATUS_DATA_SENT
+  //(ACK-ACK received, no data payload); a NACK returns SFE_UBLOX_STATUS_COMMAND_NACK
+  sfe_ublox_status_e writeResult = gpsSensor_ublox.sendCommand(&customCfg, maxWait);
+  if (writeResult == SFE_UBLOX_STATUS_DATA_SENT || writeResult == SFE_UBLOX_STATUS_SUCCESS)
     return (GNSS_CFG_ACKED);
   return (GNSS_CFG_WRITE_FAILED);
 }
@@ -1173,8 +1175,12 @@ boolean enableConstellations(uint16_t maxWait)
   bool enBDS  = gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_BEIDOU, maxWait);
   bool enQZSS = gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_QZSS, maxWait);
   bool enGAL  = gpsSensor_ublox.isGNSSenabled(SFE_UBLOX_GNSS_ID_GALILEO, maxWait);
-  healthGnssEnabledMask = (enGPS ? 0x01 : 0) | (enSBAS ? 0x02 : 0) | (enGLO ? 0x04 : 0)
-                        | (enBDS ? 0x08 : 0) | (enQZSS ? 0x20 : 0) | (enGAL ? 0x40 : 0);
+  healthGnssEnabledMask = (enGPS ? (1 << SFE_UBLOX_GNSS_ID_GPS) : 0)
+                        | (enSBAS ? (1 << SFE_UBLOX_GNSS_ID_SBAS) : 0)
+                        | (enGAL ? (1 << SFE_UBLOX_GNSS_ID_GALILEO) : 0)
+                        | (enBDS ? (1 << SFE_UBLOX_GNSS_ID_BEIDOU) : 0)
+                        | (enQZSS ? (1 << SFE_UBLOX_GNSS_ID_QZSS) : 0)
+                        | (enGLO ? (1 << SFE_UBLOX_GNSS_ID_GLONASS) : 0);
 
   if (settings.printMinorDebugMessages)
   {
