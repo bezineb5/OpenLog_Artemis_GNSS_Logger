@@ -1005,6 +1005,23 @@ void enableMessages(uint16_t maxWait)
 #define GNSS_CFG_ACKED          5
 #define GNSS_CFG_WRITE_FAILED   6
 
+//Poll UBX-MON-GNSS (0x0A 0x28) and return the module's max number of
+//concurrently trackable GNSS (the 'simultaneous' byte: 3 on SAM-M8Q,
+//4 on M9/M10). Returns 0 if the poll fails. MON polls are answered
+//immediately (no ACK wait), so this is fast unlike CFG polls.
+uint8_t readMaxConcurrentGnss(uint16_t maxWait)
+{
+  customCfg.cls = 0x0A; //UBX-MON
+  customCfg.id  = 0x28; //UBX-MON-GNSS
+  customCfg.len = 0;    //poll
+  customCfg.startingSpot = 0;
+  if (gpsSensor_ublox.sendCommand(&customCfg, maxWait) != SFE_UBLOX_STATUS_DATA_RECEIVED)
+    return (0);
+  if (customCfg.len < 5)
+    return (0);
+  return (customPayload[4]); //version[0] supported[1] default[2] enabled[3] simultaneous[4]
+}
+
 //Poll UBX-CFG-GNSS once and return the enable-bit mask (bit per u-blox gnssId:
 //GPS=0, SBAS=1, GAL=2, BDS=3, IMES=4, QZSS=5, GLO=6). On success the raw
 //payload is left in customPayload with customCfg.len = received length.
@@ -1034,7 +1051,7 @@ uint8_t pollGnssEnabledMask(uint16_t maxWait)
 //the five toggleable constellations, then write the full config back in a
 //single transaction (one I2C write, one ACK) instead of five separate
 //read-modify-write cycles - each of which could silently lose its ACK.
-uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wantBDS, bool wantQZSS, uint16_t maxWait, bool &changed)
+uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wantBDS, bool wantQZSS, uint8_t maxConcurrent, uint16_t maxWait, bool &changed)
 {
   changed = false;
   customCfg.cls = 0x06; //UBX-CFG
@@ -1085,11 +1102,11 @@ uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
   if (!seenGPS || !seenGAL || !seenGLO || !seenBDS || !seenQZSS)
     return (GNSS_CFG_MISSING_BLOCKS);
 
-  //The M8Q counts EVERY enabled CFG-GNSS block - including SBAS, which the
-  //factory config has enabled - toward its limit of 3 concurrent
-  //constellations. A write enabling more than 3 is NACKed and the old config
-  //stays, which is exactly how Galileo silently never got enabled. Count all
-  //enabled blocks and drop SBAS (augmentation only) if that puts us over.
+  //Every enabled CFG-GNSS block counts toward the module's concurrent-GNSS
+  //limit (reported by UBX-MON-GNSS; 3 on the M8Q) - including SBAS, which the
+  //factory config has enabled. A write enabling more than the limit is NACKed
+  //and the old config stays, which is how Galileo silently never got enabled.
+  //Count all enabled blocks and drop SBAS (augmentation only) if over.
   uint8_t enabledCount = 0;
   int sbasBlock = -1;
   for (uint8_t i = 0; i < numBlocks; i++)
@@ -1101,15 +1118,15 @@ uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
       if (block[0] == SFE_UBLOX_GNSS_ID_SBAS) sbasBlock = i;
     }
   }
-  if (enabledCount > 3 && sbasBlock >= 0)
+  if (enabledCount > maxConcurrent && sbasBlock >= 0)
   {
     customPayload[4 + (sbasBlock * 8) + 4] &= 0xFE; //Clear SBAS enable bit
     enabledCount--;
     changed = true;
     if (settings.printMajorDebugMessages == true)
-      Serial.println(F("writeGnssConfigAtomic: SBAS disabled to stay within the M8Q 3-constellation limit"));
+      Serial.println(F("writeGnssConfigAtomic: SBAS disabled to stay within the concurrent-GNSS limit"));
   }
-  if (enabledCount > 3)
+  if (enabledCount > maxConcurrent)
     return (GNSS_CFG_OVER_LIMIT); //Still over the limit - do not send a config the module will NACK
 
   customCfg.len = 4 + (numBlocks * 8); //Write the modified config back in one message
@@ -1126,33 +1143,38 @@ boolean enableConstellations(uint16_t maxWait)
 {
   boolean success = true;
 
-  //The SAM-M8Q can only track 3 constellations concurrently. A CFG-GNSS update
-  //that enables more than that is rejected by the module - so cap at 3 here,
-  //in priority order GPS > Galileo > GLONASS > BeiDou > QZSS.
+  //The max number of concurrent constellations is a property of the module -
+  //read it from UBX-MON-GNSS (3 on SAM-M8Q, 4 on M9/M10) instead of hardcoding.
+  //A CFG-GNSS update enabling more than that is rejected by the module - so
+  //cap the requested enables here, in priority order GPS > Galileo > GLONASS
+  //> BeiDou > QZSS.
+  uint8_t maxConcurrent = readMaxConcurrentGnss(maxWait);
+  if (maxConcurrent < 1 || maxConcurrent > 8)
+    maxConcurrent = 3; //safe default (M8) if the poll failed
   bool wantGPS = settings.sensor_uBlox.enableGPS;
   bool wantGAL = settings.sensor_uBlox.enableGAL;
   bool wantGLO = settings.sensor_uBlox.enableGLO;
   bool wantBDS = settings.sensor_uBlox.enableBDS;
   bool wantQZSS = settings.sensor_uBlox.enableQZSS;
-  while ((wantGPS + wantGAL + wantGLO + wantBDS + wantQZSS) > 3)
+  while ((wantGPS + wantGAL + wantGLO + wantBDS + wantQZSS) > maxConcurrent)
   {
     if (wantQZSS) wantQZSS = false;
     else if (wantBDS) wantBDS = false;
     else if (wantGLO) wantGLO = false;
     else break;
     if (settings.printMajorDebugMessages == true)
-      Serial.println(F("enableConstellations: M8Q tracks max 3 constellations - dropping one (QZSS, then BDS, then GLO)"));
+      Serial.printf("enableConstellations: module tracks max %d constellations - dropping one (QZSS, then BDS, then GLO)\r\n", maxConcurrent);
   }
 
   //Apply the whole config in one atomic CFG-GNSS write. Retry once, then fall
   //back to per-constellation read-modify-write enables.
   bool cfgChanged = false;
-  uint8_t cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait, cfgChanged);
+  uint8_t cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxConcurrent, maxWait, cfgChanged);
   if (cfgResult != GNSS_CFG_ACKED)
   {
     if (settings.printMajorDebugMessages == true)
       Serial.printf("enableConstellations: atomic CFG-GNSS write failed (code %d), retrying once\r\n", cfgResult);
-    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait, cfgChanged);
+    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxConcurrent, maxWait, cfgChanged);
   }
   success = (cfgResult == GNSS_CFG_ACKED);
   if (success == false)
@@ -1175,7 +1197,7 @@ boolean enableConstellations(uint16_t maxWait)
   //disabled block may have sigCfgMask zeroed - without a signal selected the
   //module reports the constellation enabled yet tracks nothing (no GAGSV).
   if (cfgResult != GNSS_CFG_ACKED)
-    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait, cfgChanged);
+    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxConcurrent, maxWait, cfgChanged);
 
   //Read back what the module actually reports enabled (single poll) and record
   //it; retry the atomic write once if anything we wanted is missing.
@@ -1191,7 +1213,7 @@ boolean enableConstellations(uint16_t maxWait)
     if (settings.printMajorDebugMessages == true)
       Serial.printf("enableConstellations: mask 0x%02X missing wanted 0x%02X - retrying atomic write\r\n",
                     healthGnssEnabledMask, wantedMask);
-    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxWait, cfgChanged);
+    cfgResult = writeGnssConfigAtomic(wantGPS, wantGAL, wantGLO, wantBDS, wantQZSS, maxConcurrent, maxWait, cfgChanged);
     healthGnssEnabledMask = pollGnssEnabledMask(maxWait);
     healthRecordGnssCfg(customPayload, customCfg.len);
   }
@@ -1207,8 +1229,8 @@ boolean enableConstellations(uint16_t maxWait)
 
   if (settings.printMinorDebugMessages)
   {
-    Serial.printf("enableConstellations: GPS=%d GLO=%d GAL=%d BDS=%d QZSS=%d SBAS=%d (mask 0x%02X)\r\n",
-      enGPS, enGLO, enGAL, enBDS, enQZSS, enSBAS, healthGnssEnabledMask);
+    Serial.printf("enableConstellations: GPS=%d GLO=%d GAL=%d BDS=%d QZSS=%d SBAS=%d (mask 0x%02X, max=%d)\r\n",
+      enGPS, enGLO, enGAL, enBDS, enQZSS, enSBAS, healthGnssEnabledMask, maxConcurrent);
     if (success)
     {
       Serial.println(F("enableConstellations: successful"));
