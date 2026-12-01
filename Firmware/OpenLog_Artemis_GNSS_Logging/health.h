@@ -77,6 +77,9 @@ extern uint8_t healthGnssSimultaneous;
 extern uint32_t healthGalFlags;
 extern uint32_t healthGalFlagsPostReset;
 
+// NMEA protocol version byte (UBX-CFG-NMEA payload[1]) as polled/set
+extern uint8_t healthNmeaVer;
+
 void healthPhase(uint32_t phase);
 void healthArmEarlyWatchdog(void);
 void healthOnBoot(void);

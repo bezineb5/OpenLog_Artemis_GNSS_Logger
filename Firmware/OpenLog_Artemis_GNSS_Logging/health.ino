@@ -88,6 +88,7 @@ uint8_t healthMonEnabled = 0;       //UBX-MON-GNSS enabled bitmask
 uint8_t healthGnssSimultaneous = 0; //UBX-MON-GNSS max concurrent GNSS
 uint32_t healthGalFlags = 0;        //CFG-GNSS flags word of the Galileo block
 uint32_t healthGalFlagsPostReset = 0;
+uint8_t healthNmeaVer = 0;          //NMEA protocol version byte (CFG-NMEA payload[1])
 
 static uint32_t healthLoops = 0;
 static uint32_t healthLastTelemetryMs = 0;
@@ -486,7 +487,7 @@ void healthOnBoot(void)
 static const char healthTelemetryHeader[] =
   "#uptime_ms,rtc_utc,log_file,gps_buf_now,gps_buf_max,free_ram,"
   "sd_writes,sd_syncs,sd_max_stall_us,loops,wdt_feeds,reset_raw,nmea_bad_cksum_total,gnss_pwr_cycles_total,"
-  "gnss_cfg_result,gnss_enabled_mask,gnss_mask_postreset,mon_supported,mon_enabled,mon_simultaneous,gal_flags,gal_flags_postreset";
+  "gnss_cfg_result,gnss_enabled_mask,gnss_mask_postreset,mon_supported,mon_enabled,mon_simultaneous,gal_flags,gal_flags_postreset,nmea_ver";
 
 static void healthWriteTelemetry(void)
 {
@@ -497,9 +498,9 @@ static void healthWriteTelemetry(void)
   char rtc[32];
   healthRtcTimestamp(rtc, sizeof(rtc));
 
-  char line[400];
+  char line[420];
   snprintf(line, sizeof(line),
-           "%lu,%s,%s,%u,%u,%lu,%lu,%lu,%lu,%lu,%lu,0x%08lX,%lu,%lu,%u,%u,%u,%u,%u,%u,0x%08lX,0x%08lX",
+           "%lu,%s,%s,%u,%u,%lu,%lu,%lu,%lu,%lu,%lu,0x%08lX,%lu,%lu,%u,%u,%u,%u,%u,%u,0x%08lX,0x%08lX,%u",
            (unsigned long)millis(),
            rtc,
            (gnssDataFileName[0] == 0) ? "-" : gnssDataFileName,
@@ -521,7 +522,8 @@ static void healthWriteTelemetry(void)
            (unsigned)healthMonEnabled,
            (unsigned)healthGnssSimultaneous,
            (unsigned long)healthGalFlags,
-           (unsigned long)healthGalFlagsPostReset);
+           (unsigned long)healthGalFlagsPostReset,
+           (unsigned)healthNmeaVer);
 
   healthAppendLine(HEALTH_TELEMETRY_FILE, healthTelemetryHeader, line);
 

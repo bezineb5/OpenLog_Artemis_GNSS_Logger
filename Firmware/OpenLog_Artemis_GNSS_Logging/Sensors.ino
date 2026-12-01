@@ -132,6 +132,8 @@ bool beginSensors()
       // Enable/Disable the selected constellations
       // Let's do this before we set the message rate and enable messages
       enableConstellations(2100);
+      // Ensure NMEA 4.10 so Galileo shows up in GAGSV/GAGSA (persisted below)
+      setNmeaVersion410(2100);
       
       //Set output rate
       gpsSensor_ublox.setMeasurementRate((uint16_t)(settings.usBetweenReadings / 1000ULL));
@@ -1145,6 +1147,32 @@ uint8_t writeGnssConfigAtomic(bool wantGPS, bool wantGAL, bool wantGLO, bool wan
   if (writeResult == SFE_UBLOX_STATUS_DATA_SENT || writeResult == SFE_UBLOX_STATUS_SUCCESS)
     return (GNSS_CFG_ACKED);
   return (GNSS_CFG_WRITE_FAILED);
+}
+
+//Set the NMEA protocol version to 4.10 (0x4A) so Galileo is reported in NMEA
+//(per the M8 spec / SparkFun lib thread, GAL in GAGSA/GAGSV needs 4.10; the
+//2.2.x library cannot set CFG-NMEA, so do it with a raw poll-modify-write).
+//The write is persisted by the saveConfiguration() later in beginSensors.
+void setNmeaVersion410(uint16_t maxWait)
+{
+  customCfg.cls = 0x06; //UBX-CFG
+  customCfg.id  = UBX_CFG_NMEA; //0x17
+  customCfg.len = 0;    //poll
+  customCfg.startingSpot = 0;
+  if (gpsSensor_ublox.sendCommand(&customCfg, maxWait) != SFE_UBLOX_STATUS_DATA_RECEIVED)
+    return;
+  if (customCfg.len < 4 || customCfg.len > 64) //sanity-check the received length
+    return;
+  healthNmeaVer = customPayload[1]; //nmeaVersion byte
+  if (customPayload[1] >= 0x4A)    //already 4.10 or newer
+    return;
+  customPayload[1] = 0x4A;          //NMEA 4.10
+  if (gpsSensor_ublox.sendCommand(&customCfg, maxWait) == SFE_UBLOX_STATUS_DATA_SENT) //ACKed write
+  {
+    healthNmeaVer = 0x4A;
+    if (settings.printMajorDebugMessages == true)
+      Serial.println(F("setNmeaVersion410: NMEA version set to 4.10"));
+  }
 }
 
 boolean enableConstellations(uint16_t maxWait)
