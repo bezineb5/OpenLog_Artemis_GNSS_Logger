@@ -774,6 +774,12 @@ void enableMessages(uint16_t maxWait)
   gpsSensor_ublox.logNAVODO(settings.sensor_uBlox.logUBXNAVODO > 0 ? true : false);
   gpsSensor_ublox.setAutoNAVODOrate(settings.sensor_uBlox.logUBXNAVODO, false, maxWait);
 
+  //NAV-SAT: per-satellite info with gnssId - lets us see Galileo (gnssId 2)
+  //satellites directly in the .ubx log, independent of NMEA GSV/GSA output
+  gpsSensor_ublox.setAutoNAVSATcallback(&callbackNAVSAT, maxWait);
+  gpsSensor_ublox.logNAVSAT(settings.sensor_uBlox.logUBXNAVSAT > 0 ? true : false);
+  gpsSensor_ublox.setAutoNAVSATrate(settings.sensor_uBlox.logUBXNAVSAT, false, maxWait);
+
   gpsSensor_ublox.setAutoNAVVELECEFcallback(&callbackNAVVELECEF, maxWait);
   gpsSensor_ublox.logNAVVELECEF(settings.sensor_uBlox.logUBXNAVVELECEF > 0 ? true : false);
   gpsSensor_ublox.setAutoNAVVELECEFrate(settings.sensor_uBlox.logUBXNAVVELECEF, false, maxWait);

@@ -312,6 +312,12 @@ void callbackNAVODO(UBX_NAV_ODO_data_t ubxDataStruct)
   }
 }
 
+//NAV-SAT needs a registered callback to be enabled; the data itself is logged
+//to the file buffer via logNAVSAT - per-satellite gnssId shows Galileo (2)
+void callbackNAVSAT(UBX_NAV_SAT_data_t ubxDataStruct)
+{
+}
+
 void callbackNAVVELECEF(UBX_NAV_VELECEF_data_t ubxDataStruct)
 {
   if (settings.enableTerminalOutput == true)

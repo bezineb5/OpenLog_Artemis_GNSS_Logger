@@ -193,6 +193,7 @@ void recordSettingsToFile()
     settingsFile.print("GNSS:logUBXNAVDOP="); settingsFile.println(settings.sensor_uBlox.logUBXNAVDOP);
     settingsFile.print("GNSS:logUBXNAVATT="); settingsFile.println(settings.sensor_uBlox.logUBXNAVATT);
     settingsFile.print("GNSS:logUBXNAVPVT="); settingsFile.println(settings.sensor_uBlox.logUBXNAVPVT);
+    settingsFile.print("GNSS:logUBXNAVSAT="); settingsFile.println(settings.sensor_uBlox.logUBXNAVSAT);
     settingsFile.print("GNSS:logUBXNAVODO="); settingsFile.println(settings.sensor_uBlox.logUBXNAVODO);
     settingsFile.print("GNSS:logUBXNAVVELECEF="); settingsFile.println(settings.sensor_uBlox.logUBXNAVVELECEF);
     settingsFile.print("GNSS:logUBXNAVVELNED="); settingsFile.println(settings.sensor_uBlox.logUBXNAVVELNED);
@@ -452,6 +453,8 @@ bool parseLine(char* str) {
     settings.sensor_uBlox.logUBXNAVATT = d;
   else if (strcmp(settingName, "GNSS:logUBXNAVPVT") == 0)
     settings.sensor_uBlox.logUBXNAVPVT = d;
+  else if (strcmp(settingName, "GNSS:logUBXNAVSAT") == 0)
+    settings.sensor_uBlox.logUBXNAVSAT = d;
   else if (strcmp(settingName, "GNSS:logUBXNAVODO") == 0)
     settings.sensor_uBlox.logUBXNAVODO = d;
   else if (strcmp(settingName, "GNSS:logUBXNAVVELECEF") == 0)

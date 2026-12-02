@@ -26,6 +26,7 @@ struct struct_uBlox {
   uint8_t logUBXNAVDOP = 0;
   uint8_t logUBXNAVATT = 0;
   uint8_t logUBXNAVPVT = 1; // Default to a PVT rate of 1
+  uint8_t logUBXNAVSAT = 0; // NAV-SAT rate (satellite info incl. per-constellation gnssId - useful to verify Galileo tracking)
   uint8_t logUBXNAVODO = 0;
   uint8_t logUBXNAVVELECEF = 0;
   uint8_t logUBXNAVVELNED = 0;
